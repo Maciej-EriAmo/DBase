@@ -336,6 +336,9 @@ class TestHSLDistinctNodeIds(unittest.TestCase):
 
     Przed poprawką AAD ramki RPC liczono z (local_id, remote_id) — po dwóch
     stronach odwrotnie — i serwer odrzucał żądanie z InvalidTag.
+
+    Od 1.3 node_id to skrót klucza tożsamości, więc podmieniamy tożsamość,
+    a klient przypina klucz serwera przez CYNOBER_SERVER_PK.
     """
 
     def _session(self, server_id: str, client_id: str):
@@ -368,7 +371,17 @@ class TestHSLDistinctNodeIds(unittest.TestCase):
             finally:
                 conn.close()
 
-        with patch.object(R, "_node_id", lambda: local.nid):
+        import hashlib as _hl
+        import tempfile as _tf
+
+        from karmazyn_identity import NodeIdentity
+
+        idents = {n: NodeIdentity(_hl.sha256(n.encode()).digest()) for n in (server_id, client_id)}
+        env = {
+            "CYNOBER_DATA_HOME": _tf.mkdtemp(prefix="cyn_ident_"),
+            "CYNOBER_SERVER_PK": idents[server_id].pk.hex(),
+        }
+        with patch.object(R, "load_or_create_identity", lambda: idents[local.nid]),                 patch.dict(os.environ, env):
             th = _th.Thread(target=server)
             th.start()
             local.nid = client_id
@@ -397,6 +410,7 @@ class TestHSLDistinctNodeIds(unittest.TestCase):
         self.assertEqual(hsl.aad_response(), srv.aad_response())
         self.assertEqual(hsl.request_key(), srv.request_key())
         self.assertNotEqual(hsl.request_key(), hsl.response_key())
+        self.assertNotEqual(hsl.local_id, hsl.remote_id)
 
     def test_shared_node_id_keeps_old_aad(self):
         # jedna maszyna, wspólny node_id: AAD jak przed poprawką

@@ -35,7 +35,8 @@ _ADD_PEER_RE = re.compile(
     r'^DODAJ\s+WĘZEŁ\s+"([^"]+)"\s+HOST\s+"([^"]+)"\s+PORT\s+(\d+)'
     r'(?:\s+UŻYTKOWNIK\s+"([^"]+)"\s+TOKEN\s+"([^"]+)")?'
     r'(?:\s+(?:ETYKIETA|LABEL)\s+"([^"]+)")?'
-    r'(?:\s+(?:ENERGIA|ENERGY)\s+(-?\d+(?:\.\d+)?))?$',
+    r'(?:\s+(?:ENERGIA|ENERGY)\s+(-?\d+(?:\.\d+)?))?'
+    r'(?:\s+(?:KLUCZ|KEY)\s+"([0-9a-fA-F]{64}|[0-9a-fA-F]{32})")?$',
     re.IGNORECASE,
 )
 _REMOVE_PEER_RE = re.compile(r'^USUŃ\s+WĘZEŁ\s+"([^"]+)"$', re.IGNORECASE)
@@ -113,6 +114,7 @@ class PeerRegistry:
                     "has_token": bool(info.get("token")),
                     "label": info.get("label") or info.get("role") or name,
                     "energy": float(info.get("energy", 1.0) or 1.0),
+                    "pk": info.get("pk") or None,
                 })
             return out
 
@@ -134,6 +136,7 @@ class PeerRegistry:
                 "token": info.get("token"),
                 "label": str(info.get("label") or info.get("role") or name),
                 "energy": float(info.get("energy", 1.0) or 1.0),
+                "pk": info.get("pk") or None,
             }
 
     def add(
@@ -146,6 +149,7 @@ class PeerRegistry:
         token: Optional[str] = None,
         label: Optional[str] = None,
         energy: Optional[float] = None,
+        pk: Optional[str] = None,
     ) -> dict:
         name = validate_peer_name(name)
         host = host.strip()
@@ -164,6 +168,9 @@ class PeerRegistry:
             entry["energy"] = float(energy)
         else:
             entry.setdefault("energy", 1.0)
+        if pk:
+            # pk Ed25519 (64 hex) albo node_id (32 hex) — Cynober-Secure-1.3
+            entry["pk"] = pk.strip().lower()
         with self._lock:
             self._data.setdefault("peers", {})[name] = entry
             self._save()
@@ -173,6 +180,7 @@ class PeerRegistry:
             "port": port,
             "label": entry.get("label", name),
             "energy": entry.get("energy", 1.0),
+            "pk": entry.get("pk"),
         }
 
     def remove(self, name: str) -> dict:
@@ -424,10 +432,12 @@ def import_world_payload(
 class _PeerRpc:
     """Minimalny klient RPC do komunikacji między węzłami."""
 
-    def __init__(self, host: str, port: int, timeout: float = 60.0):
+    def __init__(self, host: str, port: int, timeout: float = 60.0,
+                 pk: Optional[str] = None):
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.pk = pk  # oczekiwany klucz peera (peers.json)
         self._sock: Optional[socket.socket] = None
         self._crypto = None
         self._hsl = None
@@ -469,6 +479,8 @@ class _PeerRpc:
         _, _, _, self._hsl = perform_handshake(
             self._sock, self._crypto, is_server=False, deadline=deadline,
             client_version=PROTO_VERSION,
+            peer_address=f"{self.host}:{self.port}",
+            server_pk=self.pk,
         )
         self._sock.settimeout(self.timeout)
         apply_tcp_keepalive(self._sock)
@@ -558,7 +570,7 @@ def _peer_client(peer: dict, *, reuse: bool = True) -> _PeerRpc:
     """
     key = _peer_cache_key(peer)
     if not reuse:
-        client = _PeerRpc(peer["host"], int(peer["port"]))
+        client = _PeerRpc(peer["host"], int(peer["port"]), pk=peer.get("pk"))
         client.connect()
         return client
     with _peer_connect_lock(key):
@@ -572,7 +584,7 @@ def _peer_client(peer: dict, *, reuse: bool = True) -> _PeerRpc:
                 stale.close()
             except Exception:
                 pass
-        client = _PeerRpc(peer["host"], int(peer["port"]))
+        client = _PeerRpc(peer["host"], int(peer["port"]), pk=peer.get("pk"))
         try:
             client.connect()
         except Exception:
@@ -791,7 +803,7 @@ def sync_missing_media(
 
     host = peer.get("host") or "127.0.0.1"
     port = int(peer.get("port") or 8080)
-    c = CynoberClient(host, port)
+    c = CynoberClient(host, port, server_pk=peer.get("pk"))
     fetched = 0
     errors: list = []
     user = str(peer.get("user") or "")
@@ -1122,6 +1134,7 @@ def try_replicate_command(
                 user=m.group(4), token=m.group(5),
                 label=m.group(6),
                 energy=float(energy_raw) if energy_raw is not None else None,
+                pk=m.group(8),
             )
             return [{"status": "ok", "action": "ADD_PEER", **info}]
         except ValueError as e:

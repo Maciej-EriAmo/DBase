@@ -213,6 +213,9 @@ def apply_secrets(source: dict[str, Any]) -> None:
         os.environ["KARM_QKD_SEED"] = str(source["qkd_seed"])
     if source.get("qkd_path") and not os.environ.get("KARM_QKD_PATH"):
         os.environ["KARM_QKD_PATH"] = str(source["qkd_path"])
+    # 1.3: przypięty klucz serwera z profilu (pk hex albo node_id)
+    if source.get("server_pk") and not os.environ.get("CYNOBER_SERVER_PK"):
+        os.environ["CYNOBER_SERVER_PK"] = str(source["server_pk"])
     apply_hss_profile(source)
 
 
@@ -349,10 +352,13 @@ def test_connection(host: str, port: int, timeout: float = 5.0) -> tuple[bool, s
         sock.connect((host, port))
         crypto = _CryptoLayer()
         deadline = time.monotonic() + HS_TIMEOUT_SEC
-        mode, _, _, hsl = perform_handshake(
-            sock, crypto, is_server=False, deadline=deadline
+        mode, _, rc, hsl = perform_handshake(
+            sock, crypto, is_server=False, deadline=deadline,
+            peer_address=f"{host}:{port}",
         )
         note = f"{mode.upper()}"
+        if rc.get("auth_peer"):
+            note += f" + {rc['auth_peer']['fingerprint']}"
         if hsl:
             note += " + HSL"
             if hsl.qkd_hybrid:

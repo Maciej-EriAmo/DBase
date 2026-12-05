@@ -33,6 +33,7 @@ import threading
 import time
 
 from cynober_ops import (
+    OPEN_OPS_QUERIES,
     get_server_metrics,
     is_ops_admin_query,
     is_ops_query,
@@ -526,8 +527,8 @@ class CynoberFacade:
     def _check_ops_permission(self, stripped: str, upper: str) -> list | None:
         if not self._auth.enabled:
             return None
-        if upper == "ZDROWIE":
-            # ZDROWIE zostaje otwarte (liveness); bogate METRYKI — reader+
+        if upper in OPEN_OPS_QUERIES:
+            # ZDROWIE (liveness) i TOŻSAMOŚĆ WĘZŁA (publiczny klucz) — bez logowania
             return None
         if upper == "METRYKI SERWERA":
             if self._auth_user and self._auth.has_min_role(self._auth_user, "*", ROLE_READER):
@@ -1137,7 +1138,7 @@ def handle_client(conn: socket.socket, addr, query_limit: SessionQueryLimiter | 
 
 def _warn_security_posture(*, host: str, auth_enabled: bool, hss_prof: str) -> None:
     """Ostrzeżenia przy starcie — public bind / brak PSK / toy HSS / legacy."""
-    from cynober_rpc import allow_legacy_protocol, allow_simple_crypto
+    from cynober_rpc import allow_legacy_protocol, allow_simple_crypto, allow_unauth_protocol
 
     publicish = host in ("0.0.0.0", "::", "") or host not in (
         "127.0.0.1",
@@ -1162,12 +1163,14 @@ def _warn_security_posture(*, host: str, auth_enabled: bool, hss_prof: str) -> N
         problems.append("legacy 1.0 dozwolone — CYNOBER_ALLOW_LEGACY=0 + MIN_CRYPTO=hss")
     if allow_simple_crypto() and publicish:
         problems.append("simple/XOR w caps — CYNOBER_ALLOW_SIMPLE=0 lub MIN_CRYPTO=hss")
+    if allow_unauth_protocol() and publicish:
+        problems.append("CYNOBER_ALLOW_UNAUTH=1 — klienci 1.1/1.2 bez tożsamości węzła")
     for msg in problems:
         print(f"  UWAGA BEZPIECZEŃSTWO: {msg}")
     if secure_boot and problems:
         raise SystemExit(
             "CYNOBER_SECURE_BOOT=1: odrzucono start — napraw posture "
-            "(auth, KARM_PSK, HSS profile, legacy/simple)."
+            "(auth, KARM_PSK, HSS profile, legacy/simple/unauth)."
         )
 
 
@@ -1192,6 +1195,12 @@ def run_server(host='0.0.0.0', port=8080):
     hss_prof = os.environ.get("KARM_HSS_PROFILE", "proto")
     print(f"  Cynober DB SECURE Server v{SERVER_VERSION} działa na porcie {port}")
     print(f"  Profil HSS: {hss_prof}")
+    from karmazyn_identity import load_or_create_identity
+
+    me = load_or_create_identity()
+    print(f"  [Φ-ID] {me.fingerprint} (node_id {me.node_id}) — Cynober-Secure-1.3")
+    print(f"  Polityka klientów: CYNOBER_CLIENT_AUTH="
+          f"{os.environ.get('CYNOBER_CLIENT_AUTH', 'open') or 'open'}")
     print("  Nasłuch w standardzie Karmazyn Handshake RPC.")
     print("  Izolacja sesji: osobny executor na każde połączenie TCP.")
     print(f"  Trwałe światy: {worlds_dir}")

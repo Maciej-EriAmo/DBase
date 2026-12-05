@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -15,6 +16,7 @@ from karmazyn_handshake import (
     _CryptoLayer,
     _compress,
     _decompress,
+    _recv_frame,
     _recv_json,
     _send_frame,
     _send_json,
@@ -27,16 +29,34 @@ from karmazyn_hsl import (
     verify_capability,
 )
 
+from karmazyn_identity import (
+    ALG_ED25519,
+    SUPPORTED_ALGS,
+    IdentityError,
+    KnownNodes,
+    check_client,
+    check_server,
+    fingerprint,
+    load_or_create_identity,
+    node_id_of,
+)
+from karmazyn_identity import verify as verify_sig
+
 try:
     from karmazyn_handshake import _HSS_AVAILABLE, _CRYPTO_OK
 except ImportError:
     _HSS_AVAILABLE = False
     _CRYPTO_OK = False
 
-PROTO_VERSION = "Cynober-Secure-1.2"
+PROTO_VERSION = "Cynober-Secure-1.3"
+PROTO_VERSION_12 = "Cynober-Secure-1.2"
 LEGACY_VERSION = "Cynober-Secure-1.0"
 LEGACY_VERSION_11 = "Cynober-Secure-1.1"
-SUPPORTED_VERSIONS = frozenset({PROTO_VERSION, LEGACY_VERSION_11, LEGACY_VERSION})
+SUPPORTED_VERSIONS = frozenset({PROTO_VERSION, PROTO_VERSION_12, LEGACY_VERSION_11, LEGACY_VERSION})
+# Wersje z HSL (faza 2).
+HSL_PROTO_VERSIONS = frozenset({PROTO_VERSION, PROTO_VERSION_12})
+# Wersje bez podpisanego handshake'u (poza legacy 1.0, które ma własną bramkę).
+UNAUTH_VERSIONS = frozenset({PROTO_VERSION_12, LEGACY_VERSION_11})
 
 RPC_TIMEOUT_SEC = 300.0
 HS_TIMEOUT_SEC = 10.0
@@ -120,6 +140,11 @@ def allow_legacy_protocol() -> bool:
     return True
 
 
+def allow_unauth_protocol() -> bool:
+    """1.1/1.2 (bez tożsamości węzła) — tylko świadomie: CYNOBER_ALLOW_UNAUTH=1."""
+    return _env_flag("CYNOBER_ALLOW_UNAUTH") in ("1", "true", "yes", "on")
+
+
 def allow_simple_crypto() -> bool:
     """XOR/simple — tylko świadomie albo gdy MIN_CRYPTO nie wymusza silniejszego."""
     v = _env_flag("CYNOBER_ALLOW_SIMPLE")
@@ -153,11 +178,12 @@ def build_local_caps() -> dict[str, Any]:
     if force in CRYPTO_PRIORITY:
         crypto = [force]
 
+    # 1.3: bez node_id — tożsamość idzie podpisana i zaszyfrowana w fazie auth.
     return {
         "version": PROTO_VERSION,
         "crypto": crypto,
         "hsl": HSL_VERSION,
-        "node_id": _node_id(),
+        "auth": list(SUPPORTED_ALGS),
         "ts": time.time(),
         "session_id": secrets.token_hex(8),
         # Faza 3: negocjacja mediów / KAFS (stary klient bez features → tylko RPC)
@@ -333,12 +359,169 @@ def negotiate_crypto(
 
 
 def hsl_enabled(local_caps: dict, remote_caps: dict) -> bool:
-    """HSL wymaga 1.2 po obu stronach i flagi hsl."""
-    if local_caps.get("version") != PROTO_VERSION:
+    """HSL wymaga 1.2+ po obu stronach i flagi hsl."""
+    if local_caps.get("version") not in HSL_PROTO_VERSIONS:
         return False
-    if remote_caps.get("version") != PROTO_VERSION:
+    if remote_caps.get("version") not in HSL_PROTO_VERSIONS:
         return False
     return bool(local_caps.get("hsl")) and bool(remote_caps.get("hsl"))
+
+
+class _TranscriptRecorder:
+    """Gniazdo, które zapisuje bajty fazy 0–1 (transkrypt 1.3).
+
+    Protokół idzie krok po kroku (S: caps, C: caps, C: KEM, S: KEM), więc obie
+    strony zapisują te same ramki w tej samej kolejności, z nagłówkiem długości.
+    """
+
+    def __init__(self, sock):
+        self._sock = sock
+        self.log = bytearray()
+
+    def sendall(self, data):
+        self.log += data
+        return self._sock.sendall(data)
+
+    def recv(self, n):
+        d = self._sock.recv(n)
+        self.log += d
+        return d
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+_TH_LABEL = b"cynober-1.3-th\0"
+_AUTH_MAGIC = b"AUT1"
+_AUTH_SIG_LABEL = b"cynober-auth-v1\0"
+
+
+def _u32(n: int) -> bytes:
+    return n.to_bytes(4, "big")
+
+
+def _hkdf_extract(salt: bytes, ikm: bytes) -> bytes:
+    return hmac.new(salt, ikm, hashlib.sha256).digest()
+
+
+def _hkdf_expand32(prk: bytes, info: bytes) -> bytes:
+    return hmac.new(prk, info + b"\x01", hashlib.sha256).digest()
+
+
+def _psk_salt() -> bytes:
+    psk = _get_psk()
+    if not psk:
+        return bytes(32)
+    return hashlib.sha256(b"cynober-psk-v1\0" + psk).digest()
+
+
+def derive_keys_13(shared: bytes, th: bytes) -> tuple[bytes, bytes]:
+    """(prk, k_auth) — §5.2 CYNOBER_IDENTITY.md."""
+    prk = _hkdf_extract(_psk_salt(), shared)
+    return prk, _hkdf_expand32(prk, b"cynober-1.3 auth\0" + th)
+
+
+def session_key_13(prk: bytes, th: bytes, a_s: bytes, a_c: bytes) -> bytes:
+    th_final = hashlib.sha256(th + _u32(len(a_s)) + a_s + _u32(len(a_c)) + a_c).digest()
+    return _hkdf_expand32(prk, b"cynober-1.3 session\0" + th_final)
+
+
+def _auth_sig_msg(role: str, th: bytes) -> bytes:
+    return _AUTH_SIG_LABEL + role.encode("ascii") + b"\0" + th
+
+
+def _auth_aad(role: str) -> bytes:
+    return b"cynober-auth-v1|" + role.encode("ascii")
+
+
+def _build_auth(own, role: str, th: bytes) -> bytes:
+    msg = {
+        "type": "auth",
+        "role": role,
+        "alg": ALG_ED25519,
+        "pk": own.pk.hex(),
+        "node_id": own.node_id,
+        "sig": own.sign(_auth_sig_msg(role, th)).hex(),
+    }
+    return json.dumps(msg, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _check_auth(plain: bytes, role: str, th: bytes, algs: set[str]) -> bytes:
+    """Zwraca pk drugiej strony albo rzuca IdentityError."""
+    try:
+        m = json.loads(plain.decode("utf-8"))
+        pk = bytes.fromhex(str(m.get("pk", "")))
+        sig = bytes.fromhex(str(m.get("sig", "")))
+    except (ValueError, UnicodeDecodeError, AttributeError) as e:
+        raise IdentityError(f"Auth: uszkodzona ramka ({e})") from e
+    if m.get("type") != "auth" or m.get("role") != role:
+        raise IdentityError(f"Auth: oczekiwano ramki roli {role!r}")
+    if m.get("alg") not in algs:
+        raise IdentityError(f"Auth: algorytm {m.get('alg')!r} spoza wspólnych {sorted(algs)}")
+    if m.get("node_id") != node_id_of(pk):
+        raise IdentityError("Auth: node_id nie jest skrótem klucza publicznego")
+    if not verify_sig(pk, _auth_sig_msg(role, th), sig):
+        raise IdentityError("Auth: zły podpis transkryptu (MITM albo podmieniona ramka)")
+    return pk
+
+
+def _authenticate(
+    sock,
+    crypto: _CryptoLayer,
+    is_server: bool,
+    deadline: float,
+    th: bytes,
+    algs: set[str],
+    address: str,
+    trust_prompt,
+    server_pk: str | None = None,
+) -> tuple[bytes, str]:
+    """Faza auth 1.3. Ustawia crypto._key = k_session. Zwraca (pk peera, źródło zaufania)."""
+    own = load_or_create_identity()
+    assert crypto._key
+    prk, k_auth = derive_keys_13(crypto._key, th)
+
+    def send(plain: bytes, role: str) -> None:
+        _send_frame(sock, _AUTH_MAGIC + crypto.encrypt(plain, key=k_auth, aad=_auth_aad(role)))
+
+    def recv(role: str) -> bytes:
+        raw = _recv_frame(sock, deadline)
+        if not raw.startswith(_AUTH_MAGIC):
+            raise IdentityError("Auth: oczekiwano ramki uwierzytelnienia")
+        try:
+            return crypto.decrypt(raw[len(_AUTH_MAGIC):], key=k_auth, aad=_auth_aad(role))
+        except Exception as e:
+            raise IdentityError(
+                "Auth: nie da się odszyfrować ramki — PSK albo transkrypt niezgodny"
+            ) from e
+
+    if is_server:
+        a_s = _build_auth(own, "server", th)
+        send(a_s, "server")
+        a_c = recv("client")
+        peer_pk = _check_auth(a_c, "client", th, algs)
+        source = check_client(peer_pk, own=own)
+    else:
+        a_s = recv("server")
+        peer_pk = _check_auth(a_s, "server", th, algs)
+        source = check_server(
+            peer_pk, address, own=own, prompt=trust_prompt, expected=server_pk
+        )
+        a_c = _build_auth(own, "client", th)
+        send(a_c, "client")
+
+    crypto._key = session_key_13(prk, th, a_s, a_c)
+    return peer_pk, source
+
+
+def _peer_address(sock, explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    try:
+        host, port = sock.getpeername()[:2]
+        return f"{host}:{port}"
+    except (OSError, ValueError, TypeError):
+        return ""
 
 
 def perform_handshake(
@@ -348,23 +531,35 @@ def perform_handshake(
     deadline: float,
     *,
     client_version: str | None = None,
+    peer_address: str | None = None,
+    trust_prompt=None,
+    server_pk: str | None = None,
 ) -> tuple[str, dict, dict, HSLLink | None]:
     """
-    Fazy 0+1 (+2 HSL gdy 1.2). Zwraca (crypto_mode, local_caps, remote_caps, hsl_link).
-    client_version: wymuszenie wersji caps po stronie klienta (testy legacy).
+    Fazy 0+1 (+auth gdy 1.3, +2 HSL gdy 1.2+). Zwraca (crypto_mode, local_caps, remote_caps, hsl_link).
+
+    1.3: po handshake'u `local_caps["node_id"]` / `remote_caps["node_id"]` to
+    node_id z kluczy (uwierzytelnione), a `remote_caps["auth_peer"]` opisuje peera.
+    client_version: wymuszenie starszej wersji caps po stronie klienta (testy legacy).
+    peer_address: host:port, pod którym klient przypina klucz serwera.
+    trust_prompt: (adres, odcisk, node_id) → bool — TOFU interaktywne.
+    server_pk: oczekiwany klucz serwera (pk hex albo node_id), np. z peers.json.
     """
     local_caps = build_local_caps()
-    if not is_server and client_version:
-        local_caps = {**local_caps, "version": client_version}
+    if not is_server and client_version and client_version != PROTO_VERSION:
+        local_caps = {**local_caps, "version": client_version, "node_id": _node_id()}
+        local_caps.pop("auth", None)
         if client_version == LEGACY_VERSION:
             local_caps["crypto"] = ["simple"]
+    address = "" if is_server else _peer_address(sock, peer_address)
 
+    rec = _TranscriptRecorder(sock)
     if is_server:
-        _send_json(sock, local_caps)
-        remote_caps = _recv_json(sock, deadline)
+        _send_json(rec, local_caps)
+        remote_caps = _recv_json(rec, deadline)
     else:
-        remote_caps = _recv_json(sock, deadline)
-        _send_json(sock, local_caps)
+        # Serwer mówi pierwszy: klient zna jego wersję, zanim wyśle swoje caps.
+        remote_caps = _recv_json(rec, deadline)
 
     remote_ver = remote_caps.get("version")
     if not is_compatible_version(remote_ver):
@@ -383,13 +578,63 @@ def perform_handshake(
                 "(CYNOBER_ALLOW_LEGACY=0 lub CYNOBER_MIN_CRYPTO=hss|ecdh)"
             )
 
+    local13 = local_caps.get("version") == PROTO_VERSION
+    authed = local13 and remote_ver == PROTO_VERSION
+    if local13 and not authed:
+        # Druga strona nie umie się podpisać.
+        if not is_server and address and KnownNodes().by_address(address) is not None:
+            raise IdentityError(
+                f"Serwer {address} był już uwierzytelniony, a teraz mówi {remote_ver} "
+                "bez podpisu — możliwy downgrade. Połączenie odrzucone."
+            )
+        unauth_gate = (not is_server) or remote_ver in UNAUTH_VERSIONS
+        if unauth_gate and not allow_unauth_protocol():
+            raise RuntimeError(
+                f"Peer {remote_ver} nie uwierzytelnia węzła (wymagane {PROTO_VERSION}). "
+                "CYNOBER_ALLOW_UNAUTH=1 tylko w labie."
+            )
+        if not is_server:
+            # Lab: odpowiedz serwerowi 1.x jego caps (stary serwer nie zna 1.3).
+            local_caps = {**local_caps, "version": remote_ver, "node_id": _node_id()}
+            local_caps.pop("auth", None)
+            if remote_ver == LEGACY_VERSION:
+                local_caps["crypto"] = ["simple"]
+
+    if not is_server:
+        _send_json(rec, local_caps)
+
     # Legacy 1.0 nie wysyłała ts/session_id — pomijamy anty-replay.
     if remote_ver != LEGACY_VERSION and local_caps.get("version") != LEGACY_VERSION:
         validate_remote_caps(local_caps, remote_caps)
 
     mode = select_crypto_mode(local_caps, remote_caps)
-    negotiate_crypto(sock, crypto, mode, is_server, deadline)
-    apply_psk(crypto)
+    negotiate_crypto(rec, crypto, mode, is_server, deadline)
+    th = hashlib.sha256(_TH_LABEL + bytes(rec.log)).digest()
+
+    if authed:
+        algs = set(local_caps.get("auth") or []) & set(remote_caps.get("auth") or [])
+        if not algs:
+            raise IdentityError(
+                f"Brak wspólnego algorytmu podpisu: lokalny={local_caps.get('auth')} "
+                f"zdalny={remote_caps.get('auth')}"
+            )
+        peer_pk, source = _authenticate(
+            sock, crypto, is_server, deadline, th, algs, address, trust_prompt,
+            server_pk=server_pk,
+        )
+        own = load_or_create_identity()
+        local_caps["node_id"] = own.node_id
+        remote_caps["node_id"] = node_id_of(peer_pk)
+        remote_caps["auth_peer"] = {
+            "node_id": node_id_of(peer_pk),
+            "fingerprint": fingerprint(peer_pk),
+            "pk": peer_pk.hex(),
+            "source": source,
+        }
+    else:
+        apply_psk(crypto)
+        if local13:
+            local_caps["node_id"] = _node_id()
 
     hsl_link: HSLLink | None = None
     if hsl_enabled(local_caps, remote_caps):

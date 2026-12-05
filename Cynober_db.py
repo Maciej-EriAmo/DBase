@@ -53,9 +53,16 @@ class CynoberClient:
             # 'time.monotonic() > 5.0' jest prawdą od razu (natychmiastowy timeout).
             hs_deadline = time.monotonic() + HS_TIMEOUT_SEC
             try:
+                from karmazyn_identity import stdin_prompt
+
                 crypto_mode, _, remote_caps, self._hsl_link = perform_handshake(
-                    self.sock, self.crypto, is_server=False, deadline=hs_deadline
+                    self.sock, self.crypto, is_server=False, deadline=hs_deadline,
+                    peer_address=f"{self.host}:{self.port}",
+                    trust_prompt=stdin_prompt,
                 )
+                peer = remote_caps.get("auth_peer")
+                if peer:
+                    print(f"  [Φ-ID] Serwer {peer['fingerprint']} ({peer['source']})")
             except (ConnectionError, ConnectionResetError, OSError):
                 print("[!] Błąd: Serwer odrzucił połączenie (niezgodna wersja protokołu?).")
                 return False
