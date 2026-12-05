@@ -63,10 +63,16 @@ class CynoberClient:
         host: str = "127.0.0.1",
         port: int = 8080,
         timeout: float = RPC_TIMEOUT_SEC,
+        *,
+        server_pk: Optional[str] = None,
+        trust_prompt=None,
     ):
         self.host = host
         self.port = int(port)
         self.timeout = timeout
+        # 1.3: oczekiwany klucz serwera (pk hex / node_id) i TOFU interaktywne
+        self.server_pk = server_pk
+        self.trust_prompt = trust_prompt
         self.sock: Optional[socket.socket] = None
         self.crypto = _CryptoLayer()
         self.crypto_mode: Optional[str] = None
@@ -108,6 +114,9 @@ class CynoberClient:
                     is_server=False,
                     deadline=hs_deadline,
                     client_version=client_version,
+                    peer_address=f"{self.host}:{self.port}",
+                    trust_prompt=self.trust_prompt,
+                    server_pk=self.server_pk,
                 )
             )
             self.kafs_enabled = kafs_negotiated(self.local_caps, self.remote_caps)
@@ -172,6 +181,9 @@ class CynoberClient:
             "remote_features": sorted(features_of(self.remote_caps)),
             "node_id_local": (self.local_caps or {}).get("node_id"),
             "node_id_remote": (self.remote_caps or {}).get("node_id"),
+            "authenticated": bool((self.remote_caps or {}).get("auth_peer")),
+            "server_fingerprint": ((self.remote_caps or {}).get("auth_peer") or {}).get("fingerprint"),
+            "trust_source": ((self.remote_caps or {}).get("auth_peer") or {}).get("source"),
         }
 
     def query(self, text: str, *, _retried: bool = False) -> dict:

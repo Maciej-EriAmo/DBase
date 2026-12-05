@@ -90,6 +90,8 @@ Sekcje A–G: crypto/legacy, gossip deputy, PSK/QKD, METRYKI/LOGIN audit, replay
 
 ## Powiązania
 
+- **Tożsamość węzła i podpisany handshake (1.3, projekt):** [`CYNOBER_IDENTITY.md`](CYNOBER_IDENTITY.md) — luki L1–L5 w 1.2
+
 - Manual § sieć: [`../cynober_manual.md`](../cynober_manual.md)
 - L0/KPC: [`SESSION_L0_KPC.md`](SESSION_L0_KPC.md)
 - Mazur / peer \(R\): [`MAZUR_CRYSTAL.md`](MAZUR_CRYSTAL.md)

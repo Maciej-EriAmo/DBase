@@ -118,6 +118,8 @@ class ServerMetrics:
             from karmazyn_qkd import qkd_source_label
 
             prof = resolve_hss_profile()
+            from cynober_rpc import PROTO_VERSION
+
             kpc_ok = False
             try:
                 import karmazyn_key_predict  # noqa: F401
@@ -129,7 +131,7 @@ class ServerMetrics:
                 "status": "ok",
                 "server_version": SERVER_VERSION,
                 "uptime_sec": round(time.time() - self._started_at, 2),
-                "protocol": "Cynober-Secure-1.2",
+                "protocol": PROTO_VERSION,
                 "l0_carrier": "tcp",  # hydraulika; QKD = seed w KDF (HSL §6.4)
                 "hss_profile": prof.name,
                 "hss_ntt": hss_use_ntt(prof),
@@ -323,6 +325,23 @@ def try_ops_command(
     if upper == "ZDROWIE":
         return [{"status": "ok", "action": "HEALTH", "data": metrics.health()}]
 
+    if upper in NODE_IDENTITY_QUERIES:
+        # Publiczne: to samo widzi każdy klient w fazie auth handshake'u 1.3.
+        from karmazyn_identity import ALG_ED25519, load_or_create_identity
+
+        me = load_or_create_identity()
+        return [{
+            "status": "ok",
+            "action": "NODE_IDENTITY",
+            "data": {
+                "node_id": me.node_id,
+                "fingerprint": me.fingerprint,
+                "pk": me.pk.hex(),
+                "alg": ALG_ED25519,
+                "alias": me.alias or None,
+            },
+        }]
+
     if upper == "METRYKI SERWERA":
         return [{
             "status": "ok",
@@ -367,9 +386,13 @@ def try_ops_command(
     return None
 
 
+NODE_IDENTITY_QUERIES = ("TOŻSAMOŚĆ WĘZŁA", "TOZSAMOSC WEZLA")
+OPEN_OPS_QUERIES = ("ZDROWIE",) + NODE_IDENTITY_QUERIES
+
+
 def is_ops_query(stripped: str, upper: str) -> bool:
     return (
-        upper in ("ZDROWIE", "METRYKI SERWERA")
+        upper in ("ZDROWIE", "METRYKI SERWERA") + NODE_IDENTITY_QUERIES
         or bool(_BACKUP_WORLD_RE.match(stripped))
         or bool(_LIST_BACKUPS_RE.match(stripped))
         or bool(_RESTORE_RE.match(stripped))
@@ -377,7 +400,7 @@ def is_ops_query(stripped: str, upper: str) -> bool:
 
 
 def is_ops_read_query(stripped: str, upper: str) -> bool:
-    return upper in ("ZDROWIE", "METRYKI SERWERA") or bool(
+    return upper in ("ZDROWIE", "METRYKI SERWERA") + NODE_IDENTITY_QUERIES or bool(
         _LIST_BACKUPS_RE.match(stripped)
     )
 

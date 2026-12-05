@@ -70,6 +70,7 @@ py-modules = [
     "karmazyn_handshake",
     "karmazyn_hrr",
     "karmazyn_hsl",
+    "karmazyn_identity",
     "karmazyn_hss",
     "karmazyn_hss_ntt",
     "karmazyn_kafd",
