@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cynober_server.py — Bezpieczny Serwer Bazy Danych Cynober DB (v8.2.6)
+cynober_server.py — Bezpieczny Serwer Bazy Danych Cynober DB (v9.0.0)
 ==========================================================================
 Zastępuje serwer HTTP. L0 Carrier = TCP (nakładka; QKD = seed w HSL KDF, paper §6.4).
 Protokół: HSS + HSL (+ KPC przy establish/epoch) + KarminQL-RPC + MEDIA/KAFS.
@@ -22,6 +22,8 @@ v8.2.3: MEDIA LIST "bąbel" — lista bindingów mediów (lore-editor).
 v8.2.4: native hydrate, ACL REZONANS/gossip sesji, legacy gate, FETCH MEDIA, MRC kontekst.
 v8.2.5: cynober_paths w wheel.
 v8.2.6: rola max(świat, *), SYNC/FETCH = global admin, id kopii, media zostają przy ZAPISZ.
+v9.0.0: Cynober-Secure-1.3 — klucz Ed25519 węzła, podpisany transkrypt handshake'u, pinning
+        serwera po stronie klienta, CYNOBER_CLIENT_AUTH, TOŻSAMOŚĆ WĘZŁA (docs/CYNOBER_IDENTITY.md).
 """
 
 from __future__ import annotations
@@ -1156,7 +1158,7 @@ def _warn_security_posture(*, host: str, auth_enabled: bool, hss_prof: str) -> N
     if publicish and not auth_enabled:
         problems.append("auth WYŁĄCZONY przy nie-loopback bind")
     if publicish and not psk:
-        problems.append("brak KARM_PSK (MITM na KEM bez PSK)")
+        problems.append("brak KARM_PSK (tunel zestawi każdy węzeł — PSK to kontrola wstępu do sieci)")
     if (hss_prof or "proto").lower() == "proto" and publicish:
         problems.append("KARM_HSS_PROFILE=proto (toy) — ustaw standard/production")
     if allow_legacy_protocol() and publicish:
