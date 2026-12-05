@@ -1,6 +1,6 @@
 # Cynober DB / KarmazynOS
 
-Relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z transportem **Cynober-Secure-1.2** i warstwą **HSL** (Holographic Session Links). Telefon w Termux może gadać z serwerem na PC; zapytania **KarminQL** lecą po tunelu chronionym **Ring-LWE (HSS)** i **HSL** — splątanie jako certyfikat sesji, nie tylko szyfrowanie payloadu.
+Relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z transportem **Cynober-Secure-1.3** (podpisany handshake, tożsamość węzła Ed25519) i warstwą **HSL** (Holographic Session Links). Telefon w Termux może gadać z serwerem na PC; zapytania **KarminQL** lecą po tunelu chronionym **Ring-LWE (HSS)** i **HSL** — splątanie jako certyfikat sesji, nie tylko szyfrowanie payloadu.
 
 > *Ruch TCP widać, ale payload to szum. Transport jest **post-quantum oriented**: Ring-LWE (HSS) na handshake + **HSL** wiąże sesję (Φ², epoka, PrismMask, opcjonalny QKD-seed). Nie planujemy równoległego HTTP/REST — jeden protokół, więcej klientów na tym samym wire. **N=15** w HSS to prototyp (Termux); KEM skaluje się bez ruszania RPC.*
 
@@ -8,10 +8,10 @@ Relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z tran
 
 | Komponent | Wersja | Plik |
 |-----------|--------|------|
-| **Pakiet / serwer** | **8.2.6** | `pyproject.toml` · `cynober_ops.SERVER_VERSION` |
-| Klient SDK | 8.2.6 | `cynober_client.py` (`session_info`, media KAFS, reconnect) |
+| **Pakiet / serwer** | **9.0.0** | `pyproject.toml` · `cynober_ops.SERVER_VERSION` |
+| Klient SDK | 9.0.0 | `cynober_client.py` (`session_info`, media KAFS, reconnect) |
 | Klient CLI | v1.8.0 | `Cynober_db.py` |
-| Protokół wire | **Cynober-Secure-1.2** | `cynober_rpc.py` (numer protokołu ≠ numer pakietu) |
+| Protokół wire | **Cynober-Secure-1.3** | `cynober_rpc.py`, `karmazyn_identity.py` (numer protokołu ≠ numer pakietu) · [docs/CYNOBER_IDENTITY.md](docs/CYNOBER_IDENTITY.md) |
 | HSL | HSL-1.1 + **HSL1** AEAD na link/cap | `karmazyn_hsl.py` (+ KPC bootstrap/epoch) |
 | KPC / qpredict | 1.0 | `karmazyn_key_predict.py`, `karmazyn_qpredict.py` |
 | Mazur Crystal | LorentzBridge + MRC | `mazur_crystal/` · [docs/MAZUR_CRYSTAL.md](docs/MAZUR_CRYSTAL.md) |
@@ -23,7 +23,7 @@ Relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z tran
 
 Pełna składnia i API: [`cynober_manual.md`](cynober_manual.md) · KAFD: [`docs/KAFD.md`](docs/KAFD.md) · sesja L0/KPC: [`docs/SESSION_L0_KPC.md`](docs/SESSION_L0_KPC.md) · Mazur / peer \(R\): [`docs/MAZUR_CRYSTAL.md`](docs/MAZUR_CRYSTAL.md) · **bezpieczeństwo tunelu:** [`docs/SECURITY_CONNECTION.md`](docs/SECURITY_CONNECTION.md) · historia: [`CHANGELOG.md`](CHANGELOG.md)
 
-> **Uwaga:** ostatni wheel na PyPI to **8.2.5**. Wheel **8.2.4** był zepsuty (brak `cynober_paths`). To repozytorium ma numer **8.2.6**.
+> **Uwaga — 9.0.0 zmienia protokół.** Serwer i klienci 9.x mówią **Cynober-Secure-1.3**: serwer podpisuje handshake kluczem węzła, klient go przypina. Klient 8.x (1.2) **nie połączy się** z serwerem 9.x — zaktualizuj obie strony razem. Klient 9.x łączy się z serwerem 8.x tylko z `CYNOBER_ALLOW_UNAUTH=1` (lab). Migracja: [CHANGELOG.md](CHANGELOG.md) § 9.0.0. Wheel **8.2.4** był zepsuty (brak `cynober_paths`).
 
 ## Trzy filary
 
@@ -68,7 +68,7 @@ Wymagania: **Python 3.10+**.
 ### Z PyPI (zalecane dla zespołu)
 
 ```bash
-pip install -U "cynober-db>=8.2.5"   # wheel na PyPI; źródła tego repo = 8.2.6
+pip install -U "cynober-db>=9.0.0"   # serwer i klienci razem: Cynober-Secure-1.3
 ```
 
 **Start serwera** (Windows: jeśli `cynober-server` nie jest w PATH — normalne przy Python Store):
@@ -144,9 +144,9 @@ python examples/crpg_world_setup.py --world dungeon --create-world
 ## Architektura (skrót)
 
 ```
-Cynober_db.py / GameStore  ◄── TCP :8080, Cynober-Secure-1.2 ──►  cynober_server.py
+Cynober_db.py / GameStore  ◄── TCP :8080, Cynober-Secure-1.3 ──►  cynober_server.py
          │                              (1 sesja = 1 Store)              │
-         └── HSS/ECDH → PSK? → HSL link → RPC+AAD ──────────────────────┘
+         └── HSS/ECDH → podpisy węzłów → HSL link → RPC+AAD ─────────────┘
                                         │
                                         ▼
                               KarminQL v6.9 → karmazyn_kernel
@@ -188,7 +188,7 @@ Projekt jest w **fazie użytkowej dla early adopterów** — działa end-to-end,
 - KarminQL v6.9 z rozbudowanym dialektem SQL-owym (JOIN, CTE, okna, JSON, EXPLAIN, indeksy)
 - **Jądro v1.1.0:** reach-GC, `retained_tomb`, dual-emit tick (`both`/`batch`/`per_atom`), publiczne API bez `Store.reg`
 - Serwer v8.0: **izolacja sesji** + **trwałe światy** + **auth/role** + **ops** + **replikacja manifest-first** + **shardy KAFD** + **lazy unfold**
-- Pakiet w repozytorium **8.2.6** (HSL1, security gates, `session_info`, media KAFS, tunel klienta). Wheel na PyPI: [`cynober-db`](https://pypi.org/project/cynober-db/) **8.2.5**
+- Pakiet **9.0.0**: Cynober-Secure-1.3 (tożsamość węzła, podpisany handshake, pinning serwera) + HSL1, security gates, `session_info`, media KAFS, tunel klienta. PyPI: [`cynober-db`](https://pypi.org/project/cynober-db/)
 - Tunel HSS + HSL + opcjonalny PSK/QKD-seed
 - Trwałość: `ZAPISZ ŚWIAT`, auto-flush co 60s, kopie zapasowe z `shards/` i `proca/`
 - Integracja pandas, CSV, `GameStore` dla gier i prototypów
@@ -200,7 +200,7 @@ Projekt jest w **fazie użytkowej dla early adopterów** — działa end-to-end,
 
 ## Mapa drogowa (jeden protokół)
 
-**Zasada:** jeden wire — **Cynober-Secure-1.2** (TCP + HSS + HSL + KarminQL). Bez równoległego REST/ODBC/HTTP — kolejne porty i dialekty rozproszyłyby adopcję; zamiast tego **więcej cienkich klientów** na tym samym tunelu.
+**Zasada:** jeden wire — **Cynober-Secure-1.3** (TCP + HSS + HSL + KarminQL). Bez równoległego REST/ODBC/HTTP — kolejne porty i dialekty rozproszyłyby adopcję; zamiast tego **więcej cienkich klientów** na tym samym tunelu.
 
 | Wersja | Kierunek | Cel |
 |--------|----------|-----|

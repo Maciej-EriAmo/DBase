@@ -1,7 +1,7 @@
-# Bezpieczeństwo połączenia Cynober (8.2.4+)
+# Bezpieczeństwo połączenia Cynober (9.0.0)
 
-**Pakiet:** cynober-db **8.2.6** w repozytorium. Wheel na PyPI: **8.2.5**. Wheel 8.2.4 był zepsuty (brak `cynober_paths`).  
-**Wire:** Cynober-Secure-1.2 · HSL-1.1 · testy: `python -m unittest tests.test_security_audit`
+**Pakiet:** cynober-db **9.0.0**. Wheel 8.2.4 był zepsuty (brak `cynober_paths`).  
+**Wire:** Cynober-Secure-1.3 (tożsamość węzła: [`CYNOBER_IDENTITY.md`](CYNOBER_IDENTITY.md)) · HSL-1.1 · testy: `python -m unittest tests.test_security_audit tests.test_identity_13`
 
 ---
 
@@ -14,10 +14,14 @@ $env:CYNOBER_ALLOW_SIMPLE = "0"
 $env:KARM_PSK = "…sekret sieci…"
 $env:KARM_HSS_PROFILE = "standard"   # lub production; unikaj proto na public bind
 $env:CYNOBER_SECURE_BOOT = "1"       # odmawia startu przy złej posture na 0.0.0.0
+$env:CYNOBER_CLIENT_AUTH = "known"   # tylko klienci z kluczem w znane_wezly.json (gossip, zespół)
 # + worlds/auth.json z enabled=true, użytkownicy, ACL
+# klienci: CYNOBER_REQUIRE_PIN=1 + server_pk w profilu (bez TOFU)
 ```
 
-Przy `CYNOBER_SECURE_BOOT=1` i publicznym bindzie serwer **nie wstanie**, jeśli: auth OFF, brak PSK, HSS=proto, legacy/simple dozwolone.
+Przy `CYNOBER_SECURE_BOOT=1` i publicznym bindzie serwer **nie wstanie**, jeśli: auth OFF, brak PSK, HSS=proto, legacy/simple dozwolone, `CYNOBER_ALLOW_UNAUTH=1`.
+
+Od 1.3 przed MITM chroni podpis węzła nad transkryptem, a nie PSK. PSK zostaje kontrolą wstępu do sieci (sól HKDF klucza sesji).
 
 ---
 
@@ -29,8 +33,13 @@ Przy `CYNOBER_SECURE_BOOT=1` i publicznym bindzie serwer **nie wstanie**, jeśli
 | `CYNOBER_ALLOW_LEGACY` | ON (dev) | OFF gdy MIN=`hss`\|`ecdh`; `0` wymusza odrzut Cynober-Secure-1.0 |
 | `CYNOBER_ALLOW_SIMPLE` | ON (dev) | `0` / MIN silniejszy → brak XOR/`simple` w caps |
 | `CYNOBER_FORCE_CRYPTO` | ∅ | Wymusza jeden tryb w caps lokalnych |
-| `KARM_PSK` | ∅ | Mieszany w klucz sesji po KEM (obie strony muszą mieć ten sam) |
+| `KARM_PSK` | ∅ | 1.3: sól HKDF klucza sesji (obie strony muszą mieć ten sam); 1.2: `SHA256(klucz ‖ psk)` |
 | `KARM_QKD_SEED` | ∅ | Hybrid QKD fingerprint w HSL link |
+| `CYNOBER_CLIENT_AUTH` | `open` | Serwer: `open` = każdy poprawnie podpisany klient; `known` = tylko klucze z `znane_wezly.json` |
+| `CYNOBER_SERVER_PK` | ∅ | Klient: oczekiwany klucz serwera (pk hex albo `node_id`); profil: `server_pk` |
+| `CYNOBER_REQUIRE_PIN` | OFF | Klient: `1` wyłącza TOFU — tylko serwer z jawnym pinem albo już przypięty |
+| `CYNOBER_TOFU` | ∅ | Klient bez terminala: `accept` przyjmuje nieznany serwer (tylko świadomie) |
+| `CYNOBER_ALLOW_UNAUTH` | OFF | `1` = peer 1.1/1.2 bez tożsamości węzła (lab); nigdy dla serwera już przypiętego |
 
 **Legacy 1.0** omija HSL i anty-replay — nie używać na LAN poza świadomym labem.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cynober_client.py — oficjalny klient Cynober-Secure-1.2 (v8.2.6)
+cynober_client.py — oficjalny klient Cynober-Secure-1.3 (v9.0.0)
 ==============================================================
 Jeden protokół: TCP (L0 Carrier) + HSS + HSL (+ KPC na serwerze) + KarminQL-RPC.
 Media: put_media / get_media przez KAFS (negocjacja features).

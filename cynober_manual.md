@@ -1,9 +1,10 @@
-# Cynober DB — Podręcznik Użytkownika i Składnia KarminQL (v8.2.6)
+# Cynober DB — Podręcznik Użytkownika i Składnia KarminQL (v9.0.0)
 
-Cynober DB to relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z transportem **Cynober-Secure-1.2** i warstwą **HSL** (Holographic Session Links). Trzy autorskie elementy — silnik, baza, protokół — opierają się na jednej zasadzie: **struktura wynika z rezonansu stanu sesji**, a nie z zewnętrznych etykiet (adres, certyfikat, ACL).
+Cynober DB to relacyjno-grafowa baza danych na termodynamicznym rdzeniu **KarmazynOS**, z transportem **Cynober-Secure-1.3** i warstwą **HSL** (Holographic Session Links). Trzy autorskie elementy — silnik, baza, protokół — opierają się na jednej zasadzie: **struktura wynika z rezonansu stanu sesji**, a nie z zewnętrznych etykiet (adres, certyfikat, ACL).
 
-**Numeracja:** `8.2.6` = wersja **pakietu / serwera** (`pyproject.toml`, `SERVER_VERSION`).  
-**Cynober-Secure-1.2** = wersja **protokołu wire** (nie mylić z 8.x).  
+**Numeracja:** `9.0.0` = wersja **pakietu / serwera** (`pyproject.toml`, `SERVER_VERSION`).  
+**Cynober-Secure-1.3** = wersja **protokołu wire** (nie mylić z 9.x). Klient 8.x (1.2) nie połączy się z serwerem 9.x.  
+**Tożsamość węzła i podpisany handshake:** [`docs/CYNOBER_IDENTITY.md`](docs/CYNOBER_IDENTITY.md).  
 **Bezpieczeństwo tunelu (env, ACL, HSL1, scrypt):** [`docs/SECURITY_CONNECTION.md`](docs/SECURITY_CONNECTION.md).
 
 | Komponent | Wersja | Plik |
@@ -11,9 +12,9 @@ Cynober DB to relacyjno-grafowa baza danych na termodynamicznym rdzeniu **Karmaz
 | KarminQL (silnik zapytań) | v6.9 | `cynober_query_engine.py` |
 | Most pandas | — | `cynober_pandas_bridge.py` |
 | Klient CLI | v1.8.0 | `Cynober_db.py` |
-| Serwer / pakiet | **8.2.6** | `cynober_server.py` / `cynober_ops.SERVER_VERSION` / `pyproject.toml` |
-| Klient SDK | **8.2.6** | `cynober_client.py` (`session_info`, `put_media`, reconnect) |
-| Protokół transportu | Cynober-Secure-1.2 | `cynober_rpc.py` |
+| Serwer / pakiet | **9.0.0** | `cynober_server.py` / `cynober_ops.SERVER_VERSION` / `pyproject.toml` |
+| Klient SDK | **9.0.0** | `cynober_client.py` (`session_info`, `put_media`, reconnect) |
+| Protokół transportu | Cynober-Secure-1.3 | `cynober_rpc.py`, `karmazyn_identity.py` |
 | HSL (sesje sieciowe) | HSL-1.1 + KPC + **HSL1** AEAD | `karmazyn_hsl.py`, `karmazyn_key_predict.py` |
 | Mazur Crystal | LorentzBridge + MRC | `mazur_crystal/` · `docs/MAZUR_CRYSTAL.md` |
 | Predykcja interferencji | — | `karmazyn_qpredict.py` (EriAmo J, fidelity) |
@@ -30,11 +31,11 @@ Cynober DB to relacyjno-grafowa baza danych na termodynamicznym rdzeniu **Karmaz
 ```
 ┌─────────────────┐     L0 = TCP :8080      ┌──────────────────┐
 │  Cynober_db.py  │ ◄──────────────────────► │ cynober_server.py│
-│  cynober_client │   Cynober-Secure-1.2     │  (serwer RPC)    │
-│  lore-editor    │   (Carrier wymienny)     │  v8.2.6          │
+│  cynober_client │   Cynober-Secure-1.3     │  (serwer RPC)    │
+│  lore-editor    │   (Carrier wymienny)     │  v9.0.0          │
 └────────┬────────┘                          └────────┬─────────┘
          │                                            │
-         │  HSS/ECDH → PSK? → QKD-slot? → HSL+KPC     │
+         │  HSS/ECDH → podpisy → QKD-slot? → HSL+KPC  │
          │  → RPC+AAD (+ KAFS media)                  │
          │  (dziś TCP; QKD = seed w KDF, paper §6.4)  │
          │                                            │
@@ -70,7 +71,7 @@ Cynober DB to relacyjno-grafowa baza danych na termodynamicznym rdzeniu **Karmaz
 * **Trwałość** (`karmazyn_store.py`, `karmazyn_kafd.py`, `karmazyn_cipher.py`) — `.kafd` v2.1 + dziennik KAFS + koperta KAFX. Klatki termiczne: `karmazyn_thermal.py`. Spec: [`docs/KAFD.md`](docs/KAFD.md).
 * **GameStore** (`game_store.py`) — cienki adapter nad KarminQL/RPC: NPC, questy, wyszukiwanie pamięci, termodynamika.
 
-> **Uwaga:** Serwer **nie** udostępnia HTTP ani ODBC. **Jeden protokół łączności:** TCP + Cynober-Secure-1.2 (HSS + HSL + RPC). Integracja zespołu = klienty na tym samym wire (CLI, SDK, bindingi), nie równoległy REST.
+> **Uwaga:** Serwer **nie** udostępnia HTTP ani ODBC. **Jeden protokół łączności:** TCP + Cynober-Secure-1.3 (HSS + podpis węzła + HSL + RPC). Integracja zespołu = klienty na tym samym wire (CLI, SDK, bindingi), nie równoległy REST.
 
 ### Izolacja sesji (v7.0) i trwałe światy (v7.1)
 
@@ -340,7 +341,7 @@ Bez `kafs-stream`: PUT odrzucony; GET małych plików (≤ 64 KiB) może wróc
 
 `ZAPISZ ŚWIAT` zostawia atom medium pod id z `MEDIA GET` oraz segmenty, które wskazuje żywy nagłówek strumienia. `BĄBEL … JAKO …` wpina wiązanie w indeks zapytań.
 
-### Klient SDK (v8.2.6)
+### Klient SDK (v9.0.0)
 
 Oficjalny klient Python — ten sam tunel HSS+HSL+RPC co CLI, bez HTTP.
 
@@ -362,6 +363,8 @@ c = connect("192.168.1.42", 8080)       # host + port
 | Context manager | `with connect() as c:` — auto `close()` |
 | `get_media` / `put_media` | KAFS. Urwany strumień zamyka tunel. Czysty `KAFS ERR` zostawia go otwarty |
 | `get_media_resilient` | Jedno wstanie: login, ten sam świat, powtórka tego jednego pobrania |
+| `CynoberClient(server_pk=…, trust_prompt=…)` | 1.3: oczekiwany klucz serwera (pk hex / node_id) i pytanie TOFU `(adres, odcisk, node_id) → bool`; bez nich nieznany serwer = odmowa (`CYNOBER_TOFU=accept` tylko świadomie) |
+| `session_info()` | m.in. `authenticated`, `server_fingerprint`, `trust_source` (`self` / `profil` / `znany` / `tofu`) |
 
 Martwy socket przed wysłaniem ramki otwiera się od nowa, jeden raz. Po wysłaniu timeout zamyka tunel i nie powtarza polecenia. `close()` czyści tryb tunelu. `with` na już otwartej sesji nie robi drugiego handshake.
 
@@ -376,7 +379,7 @@ Profil w `~/.karmazyn_client.json` może zawierać `hss_profile` (jak sekcja `se
 ### Instalacja z PyPI
 
 ```bash
-pip install -U "cynober-db>=8.2.5"   # wheel na PyPI; źródła tego repo = 8.2.6
+pip install -U "cynober-db>=9.0.0"   # serwer i klienci razem: Cynober-Secure-1.3
 python -m cynober_server        # serwer (gdy Scripts nie ma PATH)
 python -m Cynober_db            # klient CLI
 ```
@@ -405,13 +408,16 @@ Domyślny adres: `127.0.0.1:8080`. Po nawiązaniu tunelu pojawi się prompt `Cyn
 Przykładowy komunikat po połączeniu:
 
 ```
-Tunel zabezpieczony (HSS + HSL) — protokół Cynober-Secure-1.2.
+  [Φ-ID] Serwer k1:7f3a-91c2-0e5b-44d1-a8f0 (tofu)
+Tunel zabezpieczony (HSS + HSL) — protokół Cynober-Secure-1.3.
 ```
+
+Przy pierwszym połączeniu z nieznanym serwerem CLI pokazuje odcisk i pyta `Zaufać? [t/N]`; odpowiedź „t” przypina klucz w `znane_wezly.json`.
 
 Z opcjonalnym PSK i seedem QKD:
 
 ```
-Tunel zabezpieczony (HSS + PSK + HSL + QKD) — protokół Cynober-Secure-1.2.
+Tunel zabezpieczony (HSS + PSK + HSL + QKD) — protokół Cynober-Secure-1.3.
 ```
 
 ### Konfigurator (klient + serwer)
@@ -601,9 +607,9 @@ finally:
 
 ---
 
-## 3. Protokół Cynober-Secure-1.2 (HSL)
+## 3. Protokół Cynober-Secure-1.3 (tożsamość węzła + HSL)
 
-Logika negocjacji: `cynober_rpc.py`; kryptografia: `karmazyn_handshake.py`, `karmazyn_hss.py`; warstwa HSL: `karmazyn_hsl.py`.
+Logika negocjacji: `cynober_rpc.py`; tożsamość węzła i pinning: `karmazyn_identity.py`; kryptografia: `karmazyn_handshake.py`, `karmazyn_hss.py`; warstwa HSL: `karmazyn_hsl.py`. Pełna specyfikacja 1.3: [`docs/CYNOBER_IDENTITY.md`](docs/CYNOBER_IDENTITY.md).
 
 ### Stos post-quantum oriented (jeden transport)
 
@@ -612,27 +618,29 @@ Cynober **nie** dokłada osobnego TLS/HTTP obok tunelu — bezpieczeństwo jest 
 | Warstwa | Plik | Rola |
 |---------|------|------|
 | **HSS** | `karmazyn_hss.py` | Handshake **post-kwantowy** (Ring-LWE KEM, domyślnie N=15 prototyp) |
+| **Tożsamość** | `karmazyn_identity.py` | Klucz Ed25519 węzła; obie strony podpisują transkrypt handshake'u, klient przypina klucz serwera |
 | **HSL** | `karmazyn_hsl.py` | **Sesja post-kwantowa** — Φ², PrismMask, epoka, AAD; opcjonalna hybryda QKD w KDF |
 | **RPC** | `cynober_rpc.py` | KarminQL w ramkach AES-GCM z kluczem pochodzącym z HSL |
 
-HSL to nie „certyfikat X.509”, lecz **rezonans sesji**: bez poprawnego Φ² / seeda / kontekstu odszyfrowanie kończy się błędem — to wiązanie tożsamości węzła z kanałem, zgodne z modelem post-kwantowym (klucze z KEM + kontekst kwantowy), a nie klasycznym PKI.
+HSL to nie „certyfikat X.509”, lecz **rezonans sesji**: bez poprawnego Φ² / seeda / kontekstu odszyfrowanie kończy się błędem. HSL nie dowodzi jednak, **kim** jest druga strona — w 1.2 węzeł, który zrobił dwa osobne KEM-y (MITM), przechodził HSL. Od 1.3 tożsamość daje podpis kluczem węzła nad transkryptem (bez PKI: klucz przypięty w profilu albo przy pierwszym kontakcie), a HSL wiąże z nią kontekst sesji.
 
 ### Fazy połączenia
 
 1. **Powitanie (capabilities)** — wymiana JSON:
    ```json
    {
-     "version": "Cynober-Secure-1.2",
+     "version": "Cynober-Secure-1.3",
      "crypto": ["hss", "ecdh", "simple"],
      "hsl": "HSL-1.1",
-     "node_id": "node_a1b2c3...",
+     "auth": ["ed25519"],
      "ts": 1738848000.0,
      "session_id": "a1b2c3d4e5f67890"
    }
    ```
+   Od 1.3 caps nie niosą `node_id` — tożsamość idzie podpisana i zaszyfrowana w fazie 3.
 2. **Negocjacja klucza** — wybór najsilniejszego wspólnego trybu (priorytet: **hss → ecdh → simple**).
-3. **PSK (opcjonalnie)** — jeśli ustawiono `KARM_PSK`, klucz sesji jest mieszany: `SHA256(key + PSK)`.
-4. **HSL link (1.2)** — wymiana `commit(Φ²)` + potwierdzenie rezonansu (`link_cap`):
+3. **Uwierzytelnienie (1.3)** — serwer, potem klient wysyłają `AUT1 ‖ AES-GCM({type: auth, role, alg, pk, node_id, sig})`. `sig` = Ed25519 nad skrótem transkryptu (surowe ramki caps i KEM obu stron), `node_id` = skrót klucza publicznego. Klient sprawdza podpis i przypina klucz serwera (profil `server_pk` / `znane_wezly.json` / pytanie TOFU), serwer stosuje `CYNOBER_CLIENT_AUTH` (`open` / `known`). Klucz sesji = HKDF(sól z `KARM_PSK`, sekret KEM, transkrypt + oba podpisy). Zmiana dowolnej ramki (np. wycięcie `hss` z caps) = brak tunelu.
+4. **HSL link (1.2+)** — wymiana `commit(Φ²)` + potwierdzenie rezonansu (`link_cap`):
    ```json
    {"type": "hsl_link", "version": "HSL-1.1", "epoch": 12345,
     "node_id": "node_…", "commit": "<hex 32 B>", "qkd_fp": "<opcjonalnie>"}
@@ -646,7 +654,7 @@ Odpowiedź serwera: `{"results": [...]}`. Błędy transportu: `{"error": {"code"
 
 ```
 Φ² (per węzeł)     →  commit = SHA256(Φ² ‖ link_nonce)
-handshake + PSK?   →  shared_key
+KEM + PSK? + podpisany transkrypt  →  shared_key (k_session)
 KARM_QKD_SEED?     →  link_seed = HKDF(k_QKD ‖ shared_key)
 PrismMask          →  s_target = HKDF(link_seed, commit_A, commit_B, epoch, task, prisms)
 Ramka RPC          →  frame_key = HKDF(s_target, AAD)
@@ -1335,7 +1343,7 @@ Skrypt **wieloliniowy** (więcej niż jedna komenda, bez wiodącego `BEGIN`) jes
 
 ## 14. Testy
 
-Projekt zawiera **~400+ testów** w katalogu `tests/` (stan na serwer **8.2.6** + security audit + HSL1 + KPC/qpredict + jądro v1.1.0 + KarminQL v6.9). Część wymaga harnessu serwera w procesie (`test_server_rpc.py`). Audyt połączenia: `tests.test_security_audit` · docs: `docs/SECURITY_CONNECTION.md`.
+Projekt zawiera **~400+ testów** w katalogu `tests/` (stan na serwer **9.0.0** + Cynober-Secure-1.3 `test_identity_13` + security audit + HSL1 + KPC/qpredict + jądro v1.1.0 + KarminQL v6.9). Część wymaga harnessu serwera w procesie (`test_server_rpc.py`). Audyt połączenia: `tests.test_security_audit` · docs: `docs/SECURITY_CONNECTION.md`.
 
 ### Uruchomienie wszystkich testów
 
@@ -1429,8 +1437,8 @@ DBase/
 ├── README.md                  ← szybki start i status projektu
 ├── cynober_manual.md          ← ten podręcznik
 ├── HSL_Paper_v1_1_0_EN.md     ← specyfikacja HSL (teoria)
-├── cynober_server.py          ← serwer TCP v8.2.6 (sesje + światy + ops + repl + KPC + ACL)
-├── cynober_client.py          ← oficjalny klient SDK (v8.2.6, session_info, media, reconnect)
+├── cynober_server.py          ← serwer TCP v9.0.0 (sesje + światy + ops + repl + KPC + ACL)
+├── cynober_client.py          ← oficjalny klient SDK (v9.0.0, session_info, media, reconnect, pinning)
 ├── karmazyn_key_predict.py    ← KPC (exact + |Ψ⟩)
 ├── karmazyn_qpredict.py       ← predykcja interferencji EriAmo
 ├── cynober_auto_flush.py      ← okresowy zapis dirty światów (v7.8)
@@ -1450,7 +1458,8 @@ DBase/
 ├── cynober_rate_limit.py      ← limity połączeń i zapytań (serwer)
 ├── cynober_firewall.py        ← generator skryptu zapory Windows
 ├── scripts/cynober_firewall_windows.ps1
-├── cynober_rpc.py             ← Cynober-Secure-1.2 (handshake + HSL + RPC)
+├── cynober_rpc.py             ← Cynober-Secure-1.3 (handshake + podpisy + HSL + RPC)
+├── karmazyn_identity.py       ← klucz Ed25519 węzła, odcisk, znane_wezly.json, polityka klientów
 ├── cynober_query_engine.py    ← KarminQL v6.9
 ├── karmazyn_kernel.py         ← publiczna fasada jądra (+ re-export media)
 ├── karmazyn_atom.py           ← model atomu + FSM temperatury
@@ -1494,7 +1503,7 @@ DBase/
 | **Silnik** | KarminQL v6.9 — bogaty dialekt zapytań, transakcje, JSON, EXPLAIN, indeksy |
 | **Sieć** | Tunel HSS + HSL, profile klienta, rate limit, sandbox v7.0, trwałe światy v7.1 |
 | **Persystencja** | Auto-flush v7.8, lazy unfold v7.9, shardy KAFD v8.0, replikacja manifest-first |
-| **Dystrybucja** | Repozytorium **8.2.6**. Wheel na PyPI: **8.2.5** (`pip install -U "cynober-db>=8.2.5"`) |
+| **Dystrybucja** | **9.0.0** na PyPI (`pip install -U "cynober-db>=9.0.0"`); serwer i klienci razem (Cynober-Secure-1.3) |
 | **Analityka** | pandas, CSV, `.kafd`, `examples/analyst_demo.py` |
 | **Aplikacje** | `GameStore` + demo gry przez RPC lub lokalnie |
 | **Jakość** | 322 testy jednostkowe i integracyjne |
@@ -1506,7 +1515,7 @@ DBase/
 | Sandbox = efemeryczna baza | Bez `WYBIERZ ŚWIAT` rozłączenie kasuje stan |
 | Auth opcjonalne | Bez `auth.json` światy są otwarte; z auth — role w ACL |
 | PSK/QKD = hasło sieci | Brak kont użytkowników i ról |
-| Jeden protokół (świadomy wybór) | Brak HTTP/REST/ODBC — integracja przez klienty na Cynober-Secure-1.2 |
+| Jeden protokół (świadomy wybór) | Brak HTTP/REST/ODBC — integracja przez klienty na Cynober-Secure-1.3 |
 | HSS N=15 (domyślny) | Profile `standard`/`production` dostępne; NTT w v7.5+ |
 | SDK | PyPI ✓; opcjonalnie bindingi Go/TypeScript |
 
@@ -1528,6 +1537,7 @@ DBase/
 | **v8.2.4** ✓ | **Sieć + security** | HSL1 AEAD, MIN_CRYPTO/legacy gates, gossip ACL, scrypt+lockout, FETCH MEDIA, Mazur KONTEKST, NativeStore bind |
 | **v8.2.5** ✓ | **Packaging** | `cynober_paths` w wheel (8.2.4 PyPI broken); docs `SECURITY_CONNECTION.md` |
 | **v8.2.6** ✓ | **ACL + klient** | rola max(świat, `*`), `SYNC`/`FETCH` = global admin, id kopii, media przy `ZAPISZ`, tunel bez powtórki po wysłaniu |
+| **v9.0.0** ✓ | **Cynober-Secure-1.3** | tożsamość węzła Ed25519, podpisany transkrypt, pinning serwera (TOFU / profil / `peers.json` `KLUCZ`), `CYNOBER_CLIENT_AUTH`, `TOŻSAMOŚĆ WĘZŁA`; klient 8.x nie łączy się z serwerem 9.x |
 
 **Czego nie planujemy:** REST gateway, ODBC, równoległy TLS/HTTP — rozproszyłyby adopcję i osłabiły model HSL jako jedynej warstwy sesji post-kwantowej.
 

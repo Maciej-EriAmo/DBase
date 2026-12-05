@@ -1,10 +1,36 @@
 # Changelog — cynober-db
 
-Format: skrót dla deweloperów. Protokół wire (**Cynober-Secure-1.2**) jest wersjonowany osobno od pakietu.
+Format: skrót dla deweloperów. Protokół wire (**Cynober-Secure-1.3**) jest wersjonowany osobno od pakietu.
+
+## 9.0.0
+
+**Zmiana niekompatybilna: protokół Cynober-Secure-1.3.** Serwer 9.x odrzuca klientów 1.2, a klient 1.2 nie zna napisu wersji 1.3 (serwer mówi pierwszy). Zaktualizuj serwer i wszystkich klientów razem. Spec: [`docs/CYNOBER_IDENTITY.md`](docs/CYNOBER_IDENTITY.md).
+
+### Dlaczego
+W 1.2 bez `KARM_PSK` nikt nie był uwierzytelniony: anonimowy ECDH/HSS pozwalał na MITM (dwa osobne KEM-y), commit Φ² w HSL nie był weryfikowany, a jawne caps dało się zmienić (wycięcie `hss`). PSK był jedynym uwierzytelnieniem i był wspólny dla całej sieci.
+
+### Nowe
+- **Tożsamość węzła** (`karmazyn_identity.py`): klucz Ed25519 w `{data_home}/node_key.kafx` (KAFX, klucz z `master.key`), `node_id` = skrót klucza publicznego, odcisk `k1:xxxx-…`.
+- **Podpisany handshake:** obie strony podpisują transkrypt fazy 0–1 (surowe ramki caps i KEM); ramki auth idą pod AES-GCM. Klucz sesji = HKDF(sól z `KARM_PSK`, sekret KEM, transkrypt). Caps bez `node_id`, z `"auth": ["ed25519"]`.
+- **Pinning serwera** (klient): kolejność — jawny pin (`server_pk` w profilu, `CYNOBER_SERVER_PK`, `KLUCZ` w `peers.json`), ten sam węzeł, `znane_wezly.json`, TOFU. Nieinteraktywnie nieznany serwer = odmowa (`CYNOBER_TOFU=accept` tylko świadomie, `CYNOBER_REQUIRE_PIN=1` wyłącza TOFU). Zmieniony klucz = twarda odmowa; serwer przypięty, który wraca do 1.2 = odmowa (downgrade).
+- **Polityka klientów** (serwer): `CYNOBER_CLIENT_AUTH=open|known`.
+- `CynoberClient(server_pk=…, trust_prompt=…)`; `session_info()` → `authenticated`, `server_fingerprint`, `trust_source`. `Cynober_db.py` pyta o odcisk w terminalu.
+- `DODAJ WĘZEŁ … KLUCZ "<pk|node_id>"` — klucz peera dla replikacji i gossip.
+- `TOŻSAMOŚĆ WĘZŁA` (bez logowania) i odcisk w linii startowej serwera; `ZDROWIE` podaje prawdziwą wersję protokołu.
+- `CYNOBER_SECURE_BOOT=1` odmawia startu z `CYNOBER_ALLOW_UNAUTH=1` na publicznym bindzie.
+
+### Migracja
+1. Zaktualizuj serwer i klientów do 9.0.0 (`pip install -U "cynober-db>=9.0.0"`), także klienta natywnego KarmazynOs.
+2. Pierwszy start serwera tworzy `node_key.kafx`. **Nie zmieniaj ani nie gub `master.key`** — nowa tożsamość = klienci zobaczą „Klucz serwera się zmienił” i odmówią.
+3. Klienci interaktywni potwierdzą odcisk przy pierwszym połączeniu. Klienci bez terminala (skrypty, gossip, replikacja): wpisz `server_pk` do profilu albo `KLUCZ` do `DODAJ WĘZEŁ`; klient na tym samym węźle co serwer (wspólny `CYNOBER_DATA_HOME`) ufa mu bez pinu.
+4. Przejściowo, tylko w labie: `CYNOBER_ALLOW_UNAUTH=1` pozwala klientowi 9.x rozmawiać z serwerem 8.x.
+
+### Testy
+- `tests/test_identity_13.py` (MITM, wycięcie `hss`, podmiana klucza, odbicie, PSK, downgrade, polityka, `peers.json`, wektory wspólne z klientem natywnym). `tests/__init__.py` daje każdemu przebiegowi świeży `CYNOBER_DATA_HOME`.
 
 ## 8.2.6
 
-Numer pakietu w repozytorium: `pyproject.toml` i `SERVER_VERSION`. Wire zostaje **Cynober-Secure-1.2**. Wheel na PyPI pozostaje 8.2.5 do osobnego `scripts/publish_pypi.ps1`.
+Nie wydana osobno na PyPI — zawartość weszła do 9.0.0. Wire tej wersji: **Cynober-Secure-1.2**.
 
 ### Audyt ACL, kopii i id atomu
 - Skuteczna rola = wyższa z wpisu świata i `"*"`. `LISTA ŚWIATÓW` przy grancie globalnym pokazuje wszystkie światy. `MEDIA` używa tej samej roli co zapis atomów.
